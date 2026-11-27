@@ -328,7 +328,7 @@ Pour chaque besoin, trouvez l'option `--set` qui convient, et testez-la avec `he
 
 1. mettre la couleur à `#2e7d32` ;
 2. définir le premier hôte de l'Ingress : `podinfo.local` (clé `ingress.hosts`, une liste) ;
-3. forcer le tag d'image `6.10` (attention au piège) ;
+3. forcer le tag d'image `6.10`, avec `--set`, puis dans un fichier de valeurs (attention au piège) ;
 4. ajouter l'annotation de Pod `example.com/team: formation` (clé `podAnnotations` ; le nom de
    l'annotation contient un point).
 
@@ -343,9 +343,13 @@ helm template podinfo podinfo/podinfo --set ingress.enabled=true \
   --set 'ingress.hosts[0].host=podinfo.local' --set 'ingress.hosts[0].paths[0].path=/' \
   --set 'ingress.hosts[0].paths[0].pathType=ImplementationSpecific' | grep host:
 
-# 3. --set convertit 6.10 en nombre décimal : 6.1 ! --set-string garde le texte
-helm template podinfo podinfo/podinfo --set image.tag=6.10 | grep "image:"          # ...:6.1
-helm template podinfo podinfo/podinfo --set-string image.tag=6.10 | grep "image:"   # ...:6.10
+# 3. avec --set, pas de surprise : seuls les entiers et true/false sont convertis
+helm template podinfo podinfo/podinfo --set image.tag=6.10 | grep -m1 "image:"      # ...:6.10
+#    dans un fichier de valeurs, YAML lit 6.10 comme un nombre décimal : 6.1 !
+printf 'image:\n  tag: 6.10\n' > tag.yaml
+helm template podinfo podinfo/podinfo -f tag.yaml | grep -m1 "image:"               # ...:6.1
+printf 'image:\n  tag: "6.10"\n' > tag.yaml
+helm template podinfo podinfo/podinfo -f tag.yaml | grep -m1 "image:"               # ...:6.10
 
 # 4. un point dans une clé s'échappe avec \
 helm template podinfo podinfo/podinfo --set 'podAnnotations.example\.com/team=formation' | grep team
@@ -353,8 +357,8 @@ helm template podinfo podinfo/podinfo --set 'podAnnotations.example\.com/team=fo
 
 | Option | Usage |
 | --- | --- |
-| `--set a.b=c` | valeur simple, typée automatiquement (nombre, booléen, texte) |
-| `--set-string a.b=c` | toujours du texte |
+| `--set a.b=c` | valeur simple : les entiers et `true`/`false` sont convertis, le reste reste du texte |
+| `--set-string a.b=c` | toujours du texte (pour `true` ou `1234` qui doivent rester du texte) |
 | `--set-file a.b=chemin` | le contenu d'un fichier (un certificat, un script) |
 | `--set-json 'a.b={"x":1}'` | une structure complète en JSON |
 
@@ -484,14 +488,13 @@ avoir besoin des fichiers de la personne qui l'a fait.
 
 **4.5 - Le lien avec Kubernetes**
 
-Avec `kubectl`, listez uniquement les objets qui appartiennent à la release `podinfo`. Quels labels
-et annotations Helm (ou le chart) a-t-il posés sur le Deployment ?
+Affichez les labels et les annotations du Deployment `podinfo`. Lesquels viennent de Helm, lesquels
+du chart ? Servez-vous-en pour lister avec `kubectl` uniquement les objets de la release `podinfo`.
 
 <details><summary>Correction</summary>
 
 ```bash
-kubectl get all -n podinfo -l app.kubernetes.io/instance=podinfo
-kubectl get deployment podinfo -n podinfo -o yaml | grep -A8 -E "^  labels:|^  annotations:"
+kubectl get deployment podinfo -n podinfo -o yaml | grep -A5 -E "^  labels:|^  annotations:"
 ```
 
 ```text
@@ -499,18 +502,29 @@ kubectl get deployment podinfo -n podinfo -o yaml | grep -A8 -E "^  labels:|^  a
     deployment.kubernetes.io/revision: "1"
     meta.helm.sh/release-name: podinfo
     meta.helm.sh/release-namespace: podinfo
+  ...
   labels:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: podinfo
-    ...
+    app.kubernetes.io/version: 6.x.y
+    helm.sh/chart: podinfo-6.x.y
 ```
 
 * Les annotations `meta.helm.sh/release-name` et `meta.helm.sh/release-namespace` et le label
   `app.kubernetes.io/managed-by: Helm` sont posés par **Helm** sur tous les objets de la release :
   ils indiquent à qui appartient l'objet.
-* Les autres labels (`app.kubernetes.io/name`, `app.kubernetes.io/instance`...) viennent des
-  **templates du chart** : un chart bien écrit les pose sur tous ses objets, ce qui permet le filtre
-  ci-dessus. Vous ferez de même au Lab 05.
+* Les autres labels viennent des **templates du chart**. Le chart podinfo met le nom de la release
+  dans `app.kubernetes.io/name` (`podinfo` ici, `podinfo-oci` pour la release de la Partie 6) :
+  c'est ce label qui permet de filtrer.
+
+```bash
+kubectl get all -n podinfo -l app.kubernetes.io/name=podinfo
+```
+
+Chaque chart choisit ses labels. Les conventions de Kubernetes recommandent
+`app.kubernetes.io/instance` pour le nom de la release, mais podinfo ne le pose pas : regardez
+toujours les labels d'un objet avant d'écrire un filtre. Votre chart, lui, suivra les conventions
+(Lab 05).
 
 </details>
 
@@ -556,11 +570,13 @@ Trois façons de l'éviter :
 | `--reuse-values` | reprend les valeurs de la révision précédente, ignore les valeurs par défaut d'une nouvelle version du chart | dépannage ponctuel, jamais lors d'un changement de version du chart |
 | `--reset-then-reuse-values` | repart des valeurs par défaut du chart, puis réapplique les valeurs de la révision précédente | dépannage, quand on n'a plus les fichiers |
 
-Réparez en mettant la couleur dans votre fichier :
+Réparez en mettant la couleur dans votre fichier. `--wait` fait attendre Helm jusqu'à ce que les
+nouveaux Pods soient prêts : sans cette option, le `curl` qui suit risque de tomber encore sur un
+ancien Pod.
 
 ```bash
 sed -i.bak 's/#e8478b/#2e7d32/' my-values.yaml && rm my-values.yaml.bak
-helm upgrade podinfo podinfo/podinfo -n podinfo -f my-values.yaml
+helm upgrade podinfo podinfo/podinfo -n podinfo -f my-values.yaml --wait
 curl -s http://$NODE_IP:31198 | grep -E "color|message"
 ```
 
@@ -596,7 +612,7 @@ affichez de nouveau l'historique. Êtes-vous « revenu » à la révision 1 ?
 <details><summary>Correction</summary>
 
 ```bash
-helm rollback podinfo 1 -n podinfo
+helm rollback podinfo 1 -n podinfo --wait
 curl -s http://$NODE_IP:31198 | grep color          # "#e8478b"
 helm history podinfo -n podinfo
 ```
@@ -707,7 +723,7 @@ kubectl delete namespace podinfo
 * Avant d'installer : `helm show values` pour connaître les paramètres, `helm template` pour voir le
   résultat.
 * Priorité des valeurs : `values.yaml` du chart < `-f` (de gauche à droite) < `--set`. Utilisez
-  `--set-string` pour les versions comme `6.10`.
+  des guillemets dans les fichiers de valeurs pour les versions comme `"6.10"`.
 * Un `helm upgrade` repart des valeurs par défaut : repassez **toujours** vos fichiers de valeurs.
 * `helm get values|manifest|notes|all` et `helm history` racontent la vie d'une release sans avoir
   les fichiers d'origine.

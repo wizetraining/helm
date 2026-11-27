@@ -172,12 +172,14 @@ Que se passe-t-il à chaque fois ? À quoi sert le `.` passé à la fonction ?
 
 ```text
 # essai 1
-Error: template: countvisit/templates/configmap.yaml:4:11: executing "countvisit/templates/configmap.yaml"
-at <include>: wrong number of args for include: want 2 got 1
+Error: countvisit/templates/configmap.yaml:4:11
+  executing "countvisit/templates/configmap.yaml" at <include>:
+    wrong number of args for include: want 2 got 1
 
 # essai 2
-Error: template: countvisit/templates/configmap.yaml:4:46: executing "countvisit/templates/configmap.yaml"
-at <upper>: wrong type for value; expected string; got chartutil.Values
+Error: countvisit/templates/configmap.yaml:4:46
+  executing "countvisit/templates/configmap.yaml" at <upper>:
+    wrong type for value; expected string; got common.Values
 ```
 
 * Une fonction nommée ne voit **que ce qu'on lui passe**. Le `.` est le contexte complet du rendu
@@ -403,8 +405,7 @@ faites le rendu. Ajoutez `--debug` pour voir le YAML produit. Corrigez, puis ess
 <details><summary>Correction</summary>
 
 ```text
-Error: YAML parse error on countvisit/templates/configmap.yaml: error converting YAML to JSON:
-yaml: line 6: did not find expected key
+Error: YAML parse error on countvisit/templates/configmap.yaml: error converting YAML to JSON: yaml: line 6: did not find expected key
 ```
 
 ```bash
@@ -570,8 +571,9 @@ Comment accéder au nom de la release depuis l'intérieur de la boucle ?
 <details><summary>Correction</summary>
 
 ```text
-Error: template: countvisit/templates/webapp.yaml:35:52: executing "countvisit/templates/webapp.yaml"
-at <.Release.Name>: nil pointer evaluating interface {}.Name
+Error: countvisit/templates/webapp.yaml:35:53
+  executing "countvisit/templates/webapp.yaml" at <.Release.Name>:
+    nil pointer evaluating interface {}.Name
 ```
 
 *(Les numéros de ligne et de colonne dépendent de votre fichier.)*
@@ -934,22 +936,28 @@ encore sur `http://$NODE_IP:30080` ?
 
 <details><summary>Correction</summary>
 
-L'upgrade échoue. Avec Helm 3, le message ressemble à ceci :
+L'upgrade échoue :
 
 ```text
-Error: UPGRADE FAILED: cannot patch "countvisit-webapp" with kind Deployment: Deployment.apps "countvisit-webapp"
-is invalid: spec.selector: Invalid value: v1.LabelSelector{MatchLabels:map[string]string{
-"app.kubernetes.io/component":"webapp", "app.kubernetes.io/instance":"countvisit",
-"app.kubernetes.io/name":"countvisit"}, MatchExpressions:[]v1.LabelSelectorRequirement(nil)}: field is immutable
+Error: UPGRADE FAILED: server-side apply failed for object countvisit/countvisit-webapp apps/v1,
+Kind=Deployment: Deployment.apps "countvisit-webapp" is invalid: spec.selector: Invalid value:
+{"matchLabels":{"app.kubernetes.io/component":"webapp","app.kubernetes.io/instance":"countvisit",
+"app.kubernetes.io/name":"countvisit"}}: field is immutable && server-side apply failed for object
+countvisit/countvisit-postgres apps/v1, Kind=StatefulSet: StatefulSet.apps "countvisit-postgres"
+is invalid: spec.selector: ... field is immutable
 ```
 
-Helm 4 applique les objets en *server-side apply* : la formulation de l'erreur peut différer, mais
-on y retrouve toujours `spec.selector` et `field is immutable`. Le StatefulSet est refusé pour la
-même raison.
+Le Deployment et le StatefulSet sont refusés pour la même raison : `spec.selector` ...
+`field is immutable`.
 
 ```bash
 helm history countvisit -n countvisit       # la dernière révision est "failed"
-kubectl get endpoints countvisit-webapp -n countvisit
+kubectl get endpointslices -n countvisit -l kubernetes.io/service-name=countvisit-webapp
+```
+
+```text
+NAME                      ADDRESSTYPE   PORTS     ENDPOINTS   AGE
+countvisit-webapp-xvz82   IPv4          <unset>   <unset>     2m
 ```
 
 L'application ne répond plus. Helm a appliqué les objets dans l'ordre : le Secret et le ConfigMap

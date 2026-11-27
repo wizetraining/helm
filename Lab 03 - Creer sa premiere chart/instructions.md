@@ -225,7 +225,7 @@ helm install staging ./countvisit -n lab03
 ```
 
 ```text
-Error: INSTALLATION FAILED: Unable to continue with install: Secret "pg-secret" in namespace "lab03"
+Error: INSTALLATION FAILED: unable to continue with install: Secret "pg-secret" in namespace "lab03"
 exists and cannot be imported into the current release: invalid ownership metadata; annotation
 validation error: key "meta.helm.sh/release-name" must equal "staging": current value is "prod"
 ```
@@ -342,38 +342,74 @@ rendu : le Pod de la staging chercherait le Secret `pg-secret`, qui n'existe pas
 
 </details>
 
-**3.4 - Mettre à jour la prod**
+**3.4 - 🩺 Mettre à jour la prod**
 
-Appliquez le chart modifié à la release `prod` avec `helm upgrade`. Observez les objets : que
-sont devenus les anciens (`pg-secret`, `webapp`...) ? Et les volumes ? Le compteur a-t-il
-survécu ?
+Appliquez le chart modifié à la release `prod` avec `helm upgrade`. Que se passe-t-il ? Affichez
+l'historique de la release, puis la liste des objets du namespace.
 
 <details><summary>Correction</summary>
 
 ```bash
 helm upgrade prod ./countvisit -n lab03
-kubectl get all,secret,configmap,pvc -n lab03
 ```
-
-Helm compare le nouveau rendu avec celui de la révision précédente : il crée les objets nouveaux
-(`prod-pg-secret`, `prod-webapp`...) et **supprime** ceux qui ont disparu du chart (`pg-secret`,
-`webapp`...). C'est ce que `kubectl apply` ne sait pas faire.
-
-Les volumes sont une exception :
 
 ```text
-NAME                                         STATUS   ...
-persistentvolumeclaim/data-postgres-0        Bound         ← l'ancien, orphelin
-persistentvolumeclaim/data-prod-postgres-0   Bound         ← le nouveau, vide
+Error: UPGRADE FAILED: failed to create resource: server-side apply failed for object
+lab03/prod-webapp /v1, Kind=Service: Service "prod-webapp" is invalid: spec.ports[0].nodePort:
+Invalid value: 30080: provided port is already allocated
 ```
 
-Les PVC d'un StatefulSet sont créés par le contrôleur Kubernetes à partir de
-`volumeClaimTemplates`, pas par Helm : Helm ne les connaît pas et ne les supprime pas. Le nouveau
-StatefulSet `prod-postgres` a obtenu un volume neuf : le compteur repart de 1. Supprimez l'orphelin :
+Pour passer d'une révision à l'autre, Helm compare les deux rendus. Il crée d'abord les objets
+nouveaux (`prod-pg-secret`, `prod-webapp`...) et ne supprime ceux qui ont disparu du chart
+(`pg-secret`, `webapp`...) qu'à la fin, si tout s'est bien passé. Ici, le nouveau Service
+`prod-webapp` demande le port 30080 alors que l'ancien Service `webapp` l'occupe encore : le
+port de nœud est unique dans tout le cluster.
+
+```bash
+helm history prod -n lab03
+kubectl get all,secret,configmap -n lab03
+```
+
+```text
+REVISION  STATUS    DESCRIPTION
+1         deployed  Install complete
+2         failed    Upgrade "prod" failed: failed to create resource: ...
+```
+
+La révision 2 est en échec, et le namespace contient un mélange : les anciens objets, toujours en
+service, et une partie des nouveaux (`prod-pg-secret`, `prod-webapp-config`, `prod-postgres`).
+
+Revenez d'abord à la révision 1 : Helm supprime les objets créés par la tentative ratée.
+
+```bash
+helm rollback prod 1 -n lab03
+kubectl get all,secret,configmap -n lab03          # plus aucun objet prod-...
+```
+
+Le renommage de tous les objets est un changement trop profond pour une mise à jour en place. La
+prod n'étant encore qu'un essai, réinstallez-la :
+
+```bash
+helm uninstall prod -n lab03
+kubectl get pvc -n lab03
+```
+
+```text
+NAME              STATUS   VOLUME     CAPACITY   ACCESS MODES   STORAGECLASS
+data-postgres-0   Bound    pvc-...    1Gi        RWO            longhorn
+```
+
+`helm uninstall` a supprimé tous les objets de la release, sauf le volume. Les PVC d'un
+StatefulSet sont créés par le contrôleur Kubernetes à partir de `volumeClaimTemplates`, pas par
+Helm : Helm ne les connaît pas et ne les supprime pas. Supprimez l'orphelin, puis réinstallez :
 
 ```bash
 kubectl delete pvc data-postgres-0 -n lab03
+helm install prod ./countvisit -n lab03
+kubectl get pods,svc -n lab03                      # prod-postgres-0, prod-webapp-..., prod-webapp
 ```
+
+Le compteur repart de 1 : la base est neuve.
 
 </details>
 
@@ -398,13 +434,13 @@ cluster par le Service de la prod. Il doit être différent pour chaque release 
 **paramètre**, il a sa place dans `values.yaml` (Partie 4).
 
 ```bash
-helm list -n lab03 -a
+helm list -n lab03
 # prod      ... deployed
 # staging   ... failed
 ```
 
 L'installation a échoué en cours de route : la release `staging` existe en état `failed`, et une
-partie de ses objets a été créée. On ne peut pas réinstaller une release du même nom tant qu'elle
+partie de ses objets a été créée (`helm list --failed` n'affiche que les releases en échec). On ne peut pas réinstaller une release du même nom tant qu'elle
 existe :
 
 ```bash
@@ -671,11 +707,11 @@ data:
 
 ```bash
 helm upgrade prod ./countvisit -n lab03
-helm list -n lab03                  # révision 3
+helm list -n lab03                  # révision 2
 kubectl get pods -n lab03           # même AGE qu'avant : aucun redémarrage
 ```
 
-Le rendu est identique à celui de la révision 2 : les valeurs par défaut reproduisent exactement
+Le rendu est identique à celui de la révision 1 : les valeurs par défaut reproduisent exactement
 ce qui était écrit en dur. Kubernetes ne voit aucun changement dans la définition des Pods, il ne
 redémarre rien. C'est le bon test après un refactoring de chart : même rendu, aucun effet.
 
@@ -874,8 +910,9 @@ kubectl delete namespace lab03
   `meta.helm.sh/release-namespace`, et refuse de prendre un objet qui appartient à une autre release.
 * Pour installer un chart plusieurs fois dans un namespace : des noms **et des selectors** qui
   dépendent de `{{ .Release.Name }}`.
-* `helm upgrade` supprime les objets qui ont disparu du chart, mais pas les PVC créés par un
-  StatefulSet.
+* `helm upgrade` crée les nouveaux objets avant de supprimer ceux qui ont disparu du chart ; en cas
+  d'échec, `helm rollback` remet la révision précédente. Ni `upgrade` ni `uninstall` ne suppriment
+  les PVC créés par un StatefulSet.
 * Ce qui change d'un environnement à l'autre va dans `values.yaml`, et se surcharge avec `--set`
   (ou `-f`, Lab 04). `b64enc` et `quote` évitent l'encodage et les guillemets à la main.
 * `helm template --debug` affiche le rendu même invalide ; `helm lint` vérifie la structure, pas

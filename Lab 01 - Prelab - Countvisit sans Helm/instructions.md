@@ -798,7 +798,7 @@ WARNING - Secret introuvable dans /etc/app/secrets/pg_password. Tentative de con
 ```
 
 Pour le vérifier vous-même, appliquez une copie du fichier sans le volume, lisez les logs
-(`kubectl logs -n countvisit-yaml deploy/webapp`), puis réappliquez la version complète.
+(`kubectl logs -n countvisit-yaml -l component=webapp | grep WARNING`), puis réappliquez la version complète.
 
 Ce genre d'erreur ne se voit qu'**après** le déploiement, en production. Il faudrait que la
 connaissance « cette image a besoin de ce fichier » soit rangée **avec** l'application.
@@ -828,10 +828,12 @@ kubectl get pods -n countvisit-yaml          # AGE inchangé : rien n'a redémar
 
 Aucun Pod ne redémarre : Kubernetes ne fait aucun lien entre un Secret et les Pods qui l'utilisent.
 
-Au bout d'une minute environ, la page affiche « Echec de connexion à PostgreSQL » :
+Au bout d'une minute environ, la page affiche « Echec de connexion à PostgreSQL ». Les logs de
+l'application sont surtout remplis par les appels des sondes (`GET /readyz`, `GET /healthz`) :
+filtrez-les, et lisez les deux Pods à la fois avec le label `component=webapp` :
 
 ```bash
-kubectl logs -n countvisit-yaml deploy/webapp --tail=3
+kubectl logs -n countvisit-yaml -l component=webapp --tail=100 | grep -E "ERROR|WARNING"
 ```
 
 ```text

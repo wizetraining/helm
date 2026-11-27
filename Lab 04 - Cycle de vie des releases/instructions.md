@@ -67,7 +67,7 @@ kubectl get secrets -n countvisit -l owner=helm --show-labels
 
 ```text
 NAME                               TYPE                 DATA   AGE   LABELS
-sh.helm.release.v1.countvisit.v1   helm.sh/release.v1   1      2m    name=countvisit,owner=helm,status=deployed,version=1
+sh.helm.release.v1.countvisit.v1   helm.sh/release.v1   1      2m    modifiedAt=1795782485,name=countvisit,owner=helm,status=deployed,version=1
 ```
 
 Chaque **révision** d'une release est un Secret de type `helm.sh/release.v1`, dans le namespace de
@@ -256,11 +256,16 @@ helm upgrade countvisit ./countvisit -n countvisit -f values-prod.yaml --set rep
 ```
 
 La commande affiche le rendu complet et les `NOTES`, sans rien modifier. Contrairement à
-`helm template`, elle contacte le cluster : l'API Server valide les objets (champ inconnu, valeur
-invalide), et les fonctions qui lisent le cluster (`lookup`, Lab 06) fonctionnent.
+`helm template`, elle contacte le cluster : elle lit la release en place, la version de Kubernetes,
+et les fonctions qui lisent le cluster (`lookup`, Lab 06) fonctionnent.
 
-Limite : on voit **tout** le rendu, pas ce qui change. Sur un chart de 30 objets, impossible de
-repérer la ligne modifiée à l'œil.
+Deux limites :
+
+* on voit **tout** le rendu, pas ce qui change. Sur un chart de 30 objets, impossible de repérer la
+  ligne modifiée à l'œil ;
+* les objets ne sont **pas** soumis à l'API Server. Un port de nœud hors plage ou un champ
+  immuable modifié passent la simulation, et ne sont refusés qu'au vrai `upgrade` (vous le verrez
+  aux Labs 05 et 08).
 
 </details>
 
@@ -386,9 +391,14 @@ helm upgrade countvisit ./countvisit -n countvisit -f values-prod.yaml \
   --set webapp.image.tag=v1-typo --wait --timeout 60s
 ```
 
-Après 60 secondes, Helm abandonne et renvoie une erreur `UPGRADE FAILED` (le texte exact dépend de
-la version de Helm : un délai dépassé, ou une ressource pas prête). Le code de retour n'est pas
-nul : un pipeline s'arrête.
+Après 60 secondes, Helm abandonne :
+
+```text
+Error: UPGRADE FAILED: resource Deployment/countvisit/countvisit-webapp not ready. status: InProgress, message: Updated: 1/3
+context deadline exceeded
+```
+
+Le code de retour n'est pas nul (`echo $?` affiche `1`) : un pipeline s'arrête.
 
 ```bash
 helm history countvisit -n countvisit
@@ -507,15 +517,15 @@ kubectl label deployment webapp app.kubernetes.io/managed-by=Helm
 
 **6.1 - Garder l'historique**
 
-Désinstallez la release en **gardant son historique**. Que montre `helm list` ? Et
-`helm list --uninstalled` ? Que reste-t-il dans le namespace ?
+Désinstallez la release en **gardant son historique**. Que montre `helm list` ? Que reste-t-il dans
+le namespace ?
 
 <details><summary>Correction</summary>
 
 ```bash
 helm uninstall countvisit -n countvisit --keep-history
-helm list -n countvisit                    # vide
-helm list -n countvisit --uninstalled      # countvisit ... uninstalled
+helm list -n countvisit                    # countvisit ... STATUS : uninstalled
+helm list -n countvisit --deployed         # vide : plus aucune release active
 helm history countvisit -n countvisit      # l'historique est toujours là
 kubectl get all,pvc,secret -n countvisit
 ```
@@ -528,6 +538,9 @@ NAME                                      TYPE                 DATA
 secret/sh.helm.release.v1.countvisit.v1   helm.sh/release.v1   1
 ```
 
+Avec Helm 4, `helm list` affiche les releases dans **tous** les états (`deployed`, `failed`,
+`uninstalled`...). Les options `--deployed`, `--failed` ou `--uninstalled` filtrent la liste.
+
 Tous les objets du chart ont disparu, sauf deux choses :
 
 * le **PVC** `data-countvisit-postgres-0` : il a été créé par le contrôleur du StatefulSet, pas
@@ -535,7 +548,7 @@ Tous les objets du chart ont disparu, sauf deux choses :
 * le Secret de la release, conservé par `--keep-history` : il permet un audit après coup.
 
 Avec un historique conservé, le nom `countvisit` reste réservé : `helm install countvisit`
-refuserait (`cannot re-use a name that is still in use`), sauf avec `--replace`.
+refuserait (`cannot reuse a name that is still in use`), sauf avec `--replace`.
 
 </details>
 
@@ -581,8 +594,8 @@ Lab 05 la met à jour.
   il adopte un objet existant si ces annotations correspondent, et refuse sinon.
 * À chaque `upgrade`, les valeurs repartent du chart : repassez toujours les mêmes fichiers `-f`.
   `--reuse-values` a des effets de bord, `--reset-then-reuse-values` est plus sûr.
-* `helm upgrade --dry-run=server` valide le rendu auprès du cluster ; `helm diff upgrade` montre ce
-  qui change.
+* `helm upgrade --dry-run=server` fait le rendu avec les informations du cluster, sans soumettre les
+  objets à l'API Server ; `helm diff upgrade` montre ce qui change.
 * Sans `--wait`, Helm annonce un succès dès que Kubernetes accepte les objets.
   `--rollback-on-failure` (ex-`--atomic`) attend et revient en arrière tout seul.
 * Un rollback crée une nouvelle révision : l'historique ne recule jamais.
