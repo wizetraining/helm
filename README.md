@@ -89,7 +89,8 @@ sécurité).
 * Un accès Internet depuis le poste et les VM : images, charts, résolution DNS `nip.io` (Lab 07).
 * Pour le Lab 10 : un compte sur le registre **Harbor** `harbor.wizetraining.com` (un projet et des
   identifiants par groupe, fournis par le formateur).
-* Pour le Lab 11 : un compte **GitHub**.
+* Pour le Lab 11 : un compte sur le GitLab de la formation `gitlab.wizetraining.com` (fourni par le
+  formateur), où chacun crée ses dépôts et ses pipelines.
 
 ---
 
